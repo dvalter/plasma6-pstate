@@ -11,55 +11,82 @@ if [ "$EUID" -ne 0 ] && [ -n "$PLASMA_PSTATE_SYSFS" ]; then
     SYSFS=$PLASMA_PSTATE_SYSFS
 fi
 
-# drm_card <PCI vendor id>: prints the directory of the first DRM card from
-# that vendor
-drm_card() {
-    grep -H "$1" "$SYSFS"/class/drm/card?/device/vendor 2> /dev/null | \
-        head -n1 | sed 's/\/device\/vendor:.*//'
+# Reading the settings runs every two seconds, so it avoids starting
+# processes: no command substitutions or pipes, only builtins.
+
+# get <variable> <file>: sets variable to the first line of file, or to
+# nothing if there is no such file
+get() {
+    local -n _get_value=$1
+    _get_value=
+    if [ -r "$2" ]; then
+        IFS= read -r _get_value < "$2"
+    fi
+    return 0
+}
+
+# find_file <variable> <content> <file>...: sets variable to the first file
+# holding content, or to nothing
+find_file() {
+    local -n _found_file=$1
+    local _want=$2 _file _content
+    shift 2
+    _found_file=
+    for _file in "$@"; do
+        get _content "$_file"
+        if [ "$_content" == "$_want" ]; then
+            _found_file=$_file
+            return 0
+        fi
+    done
+}
+
+# watts <variable> <file>: sets variable to the microwatts in file as watts
+watts() {
+    local -n _watts=$1
+    get _watts "$2"
+    if [ -n "$_watts" ]; then
+        _watts=$(( _watts / 1000000 ))
+    fi
 }
 
 CPU=$SYSFS/devices/system/cpu
 INTEL_PSTATE=$CPU/intel_pstate
-GPU=$(drm_card 0x8086)
-NVIDIA_GPU=$(drm_card 0x10de)
 
-# Intel's Running Average Power Limit of the CPU package
-INTEL_RAPL=$(grep -H "package-0" "$SYSFS"/class/powercap/intel-rapl/*/name 2> /dev/null | \
-             head -n1 | sed 's/\/name:.*//')
+# The first DRM cards with Intel's and Nvidia's PCI vendor ids
+find_file GPU 0x8086 "$SYSFS"/class/drm/card?/device/vendor
+GPU=${GPU%/device/vendor}
+find_file NVIDIA_GPU 0x10de "$SYSFS"/class/drm/card?/device/vendor
+NVIDIA_GPU=${NVIDIA_GPU%/device/vendor}
 
-# rapl_constraint <long_term|short_term>: prints the start of the constraint's
-# file names
-rapl_constraint() {
-    if [ -n "$INTEL_RAPL" ]; then
-        grep -H "$1" "$INTEL_RAPL"/constraint_*_name 2> /dev/null | \
-            head -n1 | sed 's/_name:.*//'
-    fi
-}
+# Intel's Running Average Power Limit of the CPU package, with the start of
+# the file names of its long and short term constraints
+find_file INTEL_RAPL package-0 "$SYSFS"/class/powercap/intel-rapl/*/name
+INTEL_RAPL=${INTEL_RAPL%/name}
+RAPL_LONG=
+RAPL_SHORT=
+if [ -n "$INTEL_RAPL" ]; then
+    find_file RAPL_LONG long_term "$INTEL_RAPL"/constraint_*_name
+    RAPL_LONG=${RAPL_LONG%_name}
+    find_file RAPL_SHORT short_term "$INTEL_RAPL"/constraint_*_name
+    RAPL_SHORT=${RAPL_SHORT%_name}
+fi
 
-RAPL_LONG=$(rapl_constraint long_term)
-RAPL_SHORT=$(rapl_constraint short_term)
-
-# read_watts <file>: prints the microwatts in file as watts
-read_watts() {
-    if [ -f "$1" ]; then
-        echo $(( $(cat "$1") / 1000000 ))
-    fi
-}
-
-# rapl_max <constraint> <default>: the most watts a limit may be set to,
-# which the hardware may not tell
+# rapl_max <variable> <constraint> <default>: sets variable to the most watts
+# a limit may be set to, which the hardware may not tell
 rapl_max() {
-    local max
-    max=$(read_watts "$1_max_power_uw")
-    if [ -n "$1" ] && [ "${max:-0}" -gt 0 ]; then
-        echo "$max"
-    elif [ -n "$1" ]; then
-        echo "$2"
+    local -n _rapl_max=$1
+    _rapl_max=
+    if [ -n "$2" ]; then
+        watts _rapl_max "$2_max_power_uw"
+        if [ "${_rapl_max:-0}" -le 0 ]; then
+            _rapl_max=$3
+        fi
     fi
 }
 
-RAPL_LONG_MAX=$(rapl_max "$RAPL_LONG" 100)
-RAPL_SHORT_MAX=$(rapl_max "$RAPL_SHORT" 200)
+rapl_max RAPL_LONG_MAX "$RAPL_LONG" 100
+rapl_max RAPL_SHORT_MAX "$RAPL_SHORT" 200
 
 # set_rapl <watts> <constraint>
 set_rapl() {
@@ -83,8 +110,8 @@ elif [ -f "$CPU/cpufreq/policy0/cpb" ]; then
 fi
 LG_LAPTOP=$SYSFS/devices/platform/lg-laptop
 # Intel's Thermal Control Circuit offset, lowering the throttling temperature
-INTEL_TCC=$(grep -H "TCC Offset" "$SYSFS"/class/thermal/*/type 2> /dev/null | \
-            head -n1 | sed 's/\/type:.*//')
+find_file INTEL_TCC "TCC Offset" "$SYSFS"/class/thermal/*/type
+INTEL_TCC=${INTEL_TCC%/type}
 
 # write <value> <file>...: only writes to existing files
 write() {
@@ -115,27 +142,35 @@ write_bool() {
     fi
 }
 
-# read_list <file>: prints the words in file, separated by single spaces
-read_list() {
-    if [ -f "$1" ]; then
-        echo $(cat "$1")
+# list <variable> <file>: sets variable to the words in file, separated by
+# single spaces
+list() {
+    local -n _list=$1
+    local _words=()
+    if [ -r "$2" ]; then
+        read -r -a _words < "$2"
     fi
+    _list=${_words[*]}
 }
 
-# read_bool <file> <value for false>: prints true unless the file holds the
-# value for false
-read_bool() {
-    if [ "$(cat "$1" 2> /dev/null)" == "$2" ]; then
-        echo false
+# bool <variable> <file> <value for false>: sets variable to true unless the
+# file holds the value for false
+bool() {
+    local -n _bool=$1
+    get _bool "$2"
+    if [ "$_bool" == "$3" ]; then
+        _bool=false
     else
-        echo true
+        _bool=true
     fi
 }
 
 # Only Dells have thermal modes. smbios-thermal-ctl is slow, and on Dells
 # its SMM calls stall all CPUs for a moment, so don't run it needlessly.
 is_dell() {
-    [[ "$(cat "$SYSFS/class/dmi/id/sys_vendor" 2> /dev/null)" == Dell* ]]
+    local vendor
+    get vendor "$SYSFS/class/dmi/id/sys_vendor"
+    [[ "$vendor" == Dell* ]]
 }
 
 has_lg_laptop() {
@@ -200,6 +235,13 @@ field() {
     fi
 }
 
+# field_file <name> <file>: adds a setting with the first line of file
+field_file() {
+    local value
+    get value "$2"
+    field "$1" "$value"
+}
+
 print_fields() {
     local IFS=,
     echo "{${fields[*]}}"
@@ -219,58 +261,78 @@ read_privileged() {
 
 # All other settings, which don't need root
 read_all() {
-    field cpu_min_perf "$(cat "$INTEL_PSTATE/min_perf_pct" 2> /dev/null)"
-    field cpu_max_perf "$(cat "$INTEL_PSTATE/max_perf_pct" 2> /dev/null)"
+    local value
+
+    field_file cpu_min_perf "$INTEL_PSTATE/min_perf_pct"
+    field_file cpu_max_perf "$INTEL_PSTATE/max_perf_pct"
     if [ -n "$TURBO" ]; then
-        field cpu_turbo "$(read_bool "$TURBO" "$TURBO_OFF")"
+        bool value "$TURBO" "$TURBO_OFF"
+        field cpu_turbo "$value"
     fi
-    field gpu_min_freq "$(cat "$GPU/gt_min_freq_mhz" 2> /dev/null)"
-    field gpu_max_freq "$(cat "$GPU/gt_max_freq_mhz" 2> /dev/null)"
-    field gpu_min_limit "$(cat "$GPU/gt_RP1_freq_mhz" 2> /dev/null)"
-    field gpu_max_limit "$(cat "$GPU/gt_RP0_freq_mhz" 2> /dev/null)"
-    field gpu_boost_freq "$(cat "$GPU/gt_boost_freq_mhz" 2> /dev/null)"
-    field gpu_cur_freq "$(cat "$GPU/gt_cur_freq_mhz" 2> /dev/null)"
-    field cpu_governor "$(cat "$CPU/cpu0/cpufreq/scaling_governor" 2> /dev/null)"
-    field cpu_available_governors "$(read_list "$CPU/cpu0/cpufreq/scaling_available_governors")"
-    field energy_perf "$(cat "$CPU/cpu0/cpufreq/energy_performance_preference" 2> /dev/null)"
+    if [ -n "$GPU" ]; then
+        field_file gpu_min_freq "$GPU/gt_min_freq_mhz"
+        field_file gpu_max_freq "$GPU/gt_max_freq_mhz"
+        field_file gpu_min_limit "$GPU/gt_RP1_freq_mhz"
+        field_file gpu_max_limit "$GPU/gt_RP0_freq_mhz"
+        field_file gpu_boost_freq "$GPU/gt_boost_freq_mhz"
+        field_file gpu_cur_freq "$GPU/gt_cur_freq_mhz"
+    fi
+    field_file cpu_governor "$CPU/cpu0/cpufreq/scaling_governor"
+    list value "$CPU/cpu0/cpufreq/scaling_available_governors"
+    field cpu_available_governors "$value"
+    field_file energy_perf "$CPU/cpu0/cpufreq/energy_performance_preference"
 
     # Only offered by drivers listing the frequencies they support
     local frequencies=$CPU/cpu0/cpufreq/scaling_available_frequencies
     if [ -f "$frequencies" ]; then
-        field cpu_available_frequencies "$(read_list "$frequencies")"
-        field cpufreq_scaling_min_freq "$(cat "$CPU/cpu0/cpufreq/scaling_min_freq" 2> /dev/null)"
-        field cpufreq_scaling_max_freq "$(cat "$CPU/cpu0/cpufreq/scaling_max_freq" 2> /dev/null)"
+        list value "$frequencies"
+        field cpu_available_frequencies "$value"
+        field_file cpufreq_scaling_min_freq "$CPU/cpu0/cpufreq/scaling_min_freq"
+        field_file cpufreq_scaling_max_freq "$CPU/cpu0/cpufreq/scaling_max_freq"
     fi
 
+    if [ -n "$RAPL_LONG" ]; then
+        watts value "${RAPL_LONG}_power_limit_uw"
+        field intel_rapl_long "$value"
+        field intel_rapl_long_max "$RAPL_LONG_MAX"
+    fi
+    if [ -n "$RAPL_SHORT" ]; then
+        watts value "${RAPL_SHORT}_power_limit_uw"
+        field intel_rapl_short "$value"
+        field intel_rapl_short_max "$RAPL_SHORT_MAX"
+    fi
 
-    field intel_rapl_long "$(read_watts "${RAPL_LONG}_power_limit_uw")"
-    field intel_rapl_long_max "$RAPL_LONG_MAX"
-    field intel_rapl_short "$(read_watts "${RAPL_SHORT}_power_limit_uw")"
-    field intel_rapl_short_max "$RAPL_SHORT_MAX"
-
-    field intel_tcc_cur_state "$(cat "$INTEL_TCC/cur_state" 2> /dev/null)"
-    field intel_tcc_max_state "$(cat "$INTEL_TCC/max_state" 2> /dev/null)"
+    if [ -n "$INTEL_TCC" ]; then
+        field_file intel_tcc_cur_state "$INTEL_TCC/cur_state"
+        field_file intel_tcc_max_state "$INTEL_TCC/max_state"
+    fi
 
     # The speeds of all fans the hwmon drivers know
     local fan speeds=()
     for fan in "$SYSFS"/class/hwmon/hwmon*/fan[0-9]*_input; do
-        if [ -f "$fan" ]; then
-            speeds+=("$(cat "$fan" 2> /dev/null)")
+        get value "$fan"
+        if [ -n "$value" ]; then
+            speeds+=("$value")
         fi
     done
     field fan_speeds "${speeds[*]}"
 
     # Whether the Nvidia GPU is active or suspended, read without waking it up
-    field nvidia_runtime_status "$(cat "$NVIDIA_GPU/device/power/runtime_status" 2> /dev/null)"
+    if [ -n "$NVIDIA_GPU" ]; then
+        field_file nvidia_runtime_status "$NVIDIA_GPU/device/power/runtime_status"
+    fi
 
     if has_lg_laptop; then
-        if [ "$(cat "$LG_LAPTOP/battery_care_limit")" == "80" ]; then
+        get value "$LG_LAPTOP/battery_care_limit"
+        if [ "$value" == "80" ]; then
             field lg_battery_charge_limit true
         else
             field lg_battery_charge_limit false
         fi
-        field lg_usb_charge "$(read_bool "$LG_LAPTOP/usb_charge" 0)"
-        field lg_fan_mode "$(read_bool "$LG_LAPTOP/fan_mode" 1)"
+        bool value "$LG_LAPTOP/usb_charge" 0
+        field lg_usb_charge "$value"
+        bool value "$LG_LAPTOP/fan_mode" 1
+        field lg_fan_mode "$value"
     fi
 
     print_fields
