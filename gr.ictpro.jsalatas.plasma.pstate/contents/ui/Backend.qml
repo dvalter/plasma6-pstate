@@ -36,7 +36,7 @@ Item {
 
     property bool useSudoForReading: true
     property string scriptPath: decodeURIComponent(Qt.resolvedUrl('../code/set_prefs.sh').toString().replace(/^file:\/\//, ''))
-    readonly property string readCommand: (useSudoForReading ? 'sudo ' : '') + scriptPath + ' -read-all'
+    readonly property string readCommand: scriptPath + ' -read-all'
 
     function setValues(changes) {
         values = Object.assign({}, values, changes)
@@ -79,25 +79,47 @@ Item {
         pending = newPending
         changes++
         read()
-        if(name == 'powermizer') {
-            readPowermizer()
+        if(name in readOnceAfterChanging) {
+            readOnce(readOnceAfterChanging[name])
         }
     }
 
-    // Reading the Nvidia PowerMizer mode wakes up the GPU, so it isn't read
-    // with the other settings but only at the start and after changing it.
-    // It talks to the user's X server, so it runs without sudo.
-    function readPowermizer() {
-        runner.run(scriptPath + ' -read-powermizer', (exitCode, stdout, stderr) => {
+    // Some settings aren't polled, but only read when the widget starts and
+    // after changing them: reading the Nvidia PowerMizer mode wakes up the
+    // GPU, and the Dell thermal mode and the energy performance bias need
+    // root, where sudo would run every two seconds. The PowerMizer mode
+    // talks to the user's X server, so it is read without sudo.
+    readonly property var readOnceAfterChanging: ({
+        'powermizer': '-read-powermizer',
+        'thermal_mode': '-read-privileged',
+        'energy_perf': '-read-privileged'
+    })
+
+    function readOnce(option) {
+        var sudo = option == '-read-privileged'
+        if(sudo && !useSudoForReading) {
+            return
+        }
+        runner.run((sudo ? 'sudo ' : '') + scriptPath + ' ' + option, (exitCode, stdout, stderr) => {
             if(exitCode > 0) {
-                console.warn('Reading the PowerMizer mode failed: ' + stderr)
-            } else {
-                setValues(JSON.parse(stdout))
+                console.warn('Reading the settings with ' + option + ' failed: ' + stderr)
+                return
             }
+            // A change started meanwhile is read again once written
+            var read = JSON.parse(stdout)
+            for(var name in pending) {
+                delete read[name]
+            }
+            setValues(read)
         })
     }
 
-    Component.onCompleted: readPowermizer()
+    Component.onCompleted: {
+        readOnce('-read-powermizer')
+        readOnce('-read-privileged')
+    }
+
+    onUseSudoForReadingChanged: readOnce('-read-privileged')
 
     // Counts the settings changes started and finished. A read that ran
     // while a setting was being changed may return its old value, so its
@@ -164,5 +186,4 @@ Item {
         onTriggered: read()
     }
 
-    onReadCommandChanged: read()
 }

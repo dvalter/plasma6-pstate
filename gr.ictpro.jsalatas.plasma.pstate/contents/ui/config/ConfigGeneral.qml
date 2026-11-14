@@ -39,7 +39,7 @@ KCM.SimpleKCM {
 
         QQC2.CheckBox {
             id: useSudoForReadingCheckbox
-            text: i18n('Use sudo for reading values')
+            text: i18n('Read the Dell thermal mode and the energy performance bias with sudo')
         }
     }
 }

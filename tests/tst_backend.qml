@@ -9,7 +9,10 @@ TestCase {
 
     Component {
         id: backendComponent
-        Backend { }
+        // With MOCK_READ_DELAY slowing down reads
+        Backend {
+            scriptPath: decodeURIComponent(Qt.resolvedUrl('mock/slow-set_prefs.sh').toString().replace(/^file:\/\//, ''))
+        }
     }
 
     property Backend backend
@@ -18,6 +21,7 @@ TestCase {
         backend = createTemporaryObject(backendComponent, this)
         tryVerify(() => backend.values['cpu_governor'] !== undefined, 5000, 'settings are read')
         tryVerify(() => backend.values['powermizer'] !== undefined, 5000, 'PowerMizer mode is read')
+        tryVerify(() => backend.values['thermal_mode'] !== undefined, 5000, 'privileged settings are read')
     }
 
     function test_read() {
@@ -70,14 +74,14 @@ TestCase {
         // MOCK_READ_DELAY, when the change has finished
         backend.read()
         wait(150)
-        backend.changeSetting('thermal_mode', 'quiet')
-        tryVerify(() => !('thermal_mode' in backend.pending), 5000)
+        backend.changeSetting('cpu_governor', 'performance')
+        tryVerify(() => !('cpu_governor' in backend.pending), 5000)
         for(var i = 0; i < 10; i++) {
-            compare(backend.values['thermal_mode'], 'quiet')
+            compare(backend.values['cpu_governor'], 'performance')
             wait(100)
         }
-        backend.changeSetting('thermal_mode', 'balanced')
-        tryVerify(() => !('thermal_mode' in backend.pending), 5000)
+        backend.changeSetting('cpu_governor', 'powersave')
+        tryVerify(() => !('cpu_governor' in backend.pending), 5000)
     }
 
     function test_repeated_change() {
@@ -93,6 +97,21 @@ TestCase {
 
         backend.changeSetting('lg_fan_mode', 'true')
         tryVerify(() => !('lg_fan_mode' in backend.pending), 5000)
+    }
+
+    function test_privileged_change() {
+        backend.changeSetting('thermal_mode', 'quiet')
+        tryVerify(() => !('thermal_mode' in backend.pending), 5000)
+        var other = createTemporaryObject(backendComponent, this)
+        tryVerify(() => other.values['thermal_mode'] == 'quiet', 5000, 'written and read back')
+
+        ignoreWarning(/Changing thermal_mode failed/)
+        backend.changeSetting('thermal_mode', 'bogus')
+        tryVerify(() => !('thermal_mode' in backend.pending), 5000)
+        tryVerify(() => backend.values['thermal_mode'] == 'quiet', 5000, 'failed change reverts')
+
+        backend.changeSetting('thermal_mode', 'balanced')
+        tryVerify(() => !('thermal_mode' in backend.pending), 5000)
     }
 
     function test_failed_change_reverts() {

@@ -32,7 +32,20 @@ check "initial turbo"              cpu_turbo true
 check "initial gpu limits"         gpu_max_limit 1100
 check "initial governor"           cpu_governor powersave
 check "initial energy perf"        energy_perf balance_performance
-check "initial dell thermal mode"  thermal_mode balanced
+check "thermal mode isn't polled"  thermal_mode '<missing>'
+# check_privileged <description> <key> <expected>: like check, for -read-privileged
+check_privileged() {
+    local actual
+    actual=$("$SCRIPT" -read-privileged | python3 -c "import json,sys; print(json.load(sys.stdin).get('$2', '<missing>'))")
+    if [ "$actual" == "$3" ]; then
+        echo "ok   - $1"
+    else
+        echo "FAIL - $1: $2 is '$actual', expected '$3'"
+        failures=$((failures + 1))
+    fi
+}
+check_privileged "initial dell thermal mode" thermal_mode balanced
+check_privileged "no energy bias with a preference" energy_perf '<missing>'
 check "initial lg battery limit"   lg_battery_charge_limit false
 check "initial lg usb charge"      lg_usb_charge true
 check "initial lg fan mode"        lg_fan_mode true
@@ -75,7 +88,7 @@ check "nvidia runtime status"      nvidia_runtime_status suspended
 "$SCRIPT" -gpu-boost-freq 1000;          check "set gpu boost freq"    gpu_boost_freq 1000
 "$SCRIPT" -cpu-governor performance;     check "set governor"          cpu_governor performance
 "$SCRIPT" -energy-perf power;            check "set energy perf"       energy_perf power
-"$SCRIPT" -thermal-mode cool-bottom;     check "set dell thermal mode" thermal_mode cool-bottom
+"$SCRIPT" -thermal-mode cool-bottom;     check_privileged "set dell thermal mode" thermal_mode cool-bottom
 "$SCRIPT" -lg-battery-charge-limit true; check "set lg battery limit"  lg_battery_charge_limit true
 "$SCRIPT" -lg-usb-charge false;          check "set lg usb charge"     lg_usb_charge false
 "$SCRIPT" -lg-fan-mode false;            check "set lg fan mode"       lg_fan_mode false
@@ -136,6 +149,14 @@ mv "$drm/card0" "$drm/card2"
 check "Intel GPU found as card2"       gpu_cur_freq 450
 "$SCRIPT" -gpu-max-freq 1000;          check "set gpu max freq on card2" gpu_max_freq 1000
 mv "$drm/card2" "$drm/card0"
+
+# smbios-thermal-ctl only runs on Dells
+printf 'LENOVO\n' > "$PLASMA_PSTATE_SYSFS/class/dmi/id/sys_vendor"
+smbios_log=$PLASMA_PSTATE_SYSFS/../smbios-thermal-ctl.log
+rm -f "$smbios_log"
+check_privileged "not a Dell, no thermal mode" thermal_mode '<missing>'
+[ -e "$smbios_log" ] && { echo "FAIL - smbios-thermal-ctl ran on a non-Dell"; failures=$((failures + 1)); }
+printf 'Dell Inc.\n' > "$PLASMA_PSTATE_SYSFS/class/dmi/id/sys_vendor"
 
 # Settings of hardware that isn't there are left out
 rm "$nvidia_log"

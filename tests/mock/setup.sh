@@ -78,6 +78,8 @@ put "$t/type" "TCC Offset"
 put "$t/cur_state" 0
 put "$t/max_state" 63
 
+mkdir -p "$SYS/class/dmi/id"
+put "$SYS/class/dmi/id/sys_vendor" "Dell Inc."
 put "$ROOT/dell_thermal_mode" Balanced
 n=$SYS/class/drm/card1
 mkdir -p "$n/device"

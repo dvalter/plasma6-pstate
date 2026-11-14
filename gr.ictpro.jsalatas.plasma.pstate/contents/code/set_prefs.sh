@@ -132,8 +132,10 @@ read_bool() {
     fi
 }
 
-has_dell_thermal() {
-    smbios-thermal-ctl -g > /dev/null 2>&1
+# Only Dells have thermal modes. smbios-thermal-ctl is slow, and on Dells
+# its SMM calls stall all CPUs for a moment, so don't run it needlessly.
+is_dell() {
+    [[ "$(cat "$SYSFS/class/dmi/id/sys_vendor" 2> /dev/null)" == Dell* ]]
 }
 
 has_lg_laptop() {
@@ -155,20 +157,16 @@ set_energy_perf() {
     fi
 }
 
-read_energy_perf() {
-    local epp
-    epp=$(cat "$CPU/cpu0/cpufreq/energy_performance_preference" 2> /dev/null)
-    if [ -z "$epp" ]; then
-        epp=$(x86_energy_perf_policy -r 2> /dev/null | grep -v 'HWP_' | \
-              sed -r 's/://;
-                      s/(0x0000000000000000|EPB 0)/performance/;
-                      s/(0x0000000000000004|EPB 4)/balance_performance/;
-                      s/(0x0000000000000006|EPB 6)/default/;
-                      s/(0x0000000000000008|EPB 8)/balance_power/;
-                      s/(0x000000000000000f|EPB 15)/power/' | \
-              awk '{ printf "%s\n", $2; }' | head -n 1)
-    fi
-    echo "$epp"
+# The energy performance bias, used without an energy performance preference
+read_energy_perf_bias() {
+    x86_energy_perf_policy -r 2> /dev/null | grep -v 'HWP_' | \
+        sed -r 's/://;
+                s/(0x0000000000000000|EPB 0)/performance/;
+                s/(0x0000000000000004|EPB 4)/balance_performance/;
+                s/(0x0000000000000006|EPB 6)/default/;
+                s/(0x0000000000000008|EPB 8)/balance_power/;
+                s/(0x000000000000000f|EPB 15)/power/' | \
+        awk '{ printf "%s\n", $2; }' | head -n 1
 }
 
 read_thermal_mode() {
@@ -192,16 +190,35 @@ read_powermizer() {
     fi
 }
 
+fields=()
+
+# field <name> <value>: adds a setting to the output, unless the hardware
+# lacks it
+field() {
+    if [ -n "$2" ]; then
+        fields+=("\"$1\":\"$2\"")
+    fi
+}
+
+print_fields() {
+    local IFS=,
+    echo "{${fields[*]}}"
+}
+
+# The settings that need root to read. They are only read when the widget
+# starts and after changing them.
+read_privileged() {
+    if is_dell; then
+        field thermal_mode "$(read_thermal_mode)"
+    fi
+    if [ ! -f "$CPU/cpu0/cpufreq/energy_performance_preference" ]; then
+        field energy_perf "$(read_energy_perf_bias)"
+    fi
+    print_fields
+}
+
+# All other settings, which don't need root
 read_all() {
-    local fields=()
-
-    # field <name> <value>: adds a setting, unless the hardware lacks it
-    field() {
-        if [ -n "$2" ]; then
-            fields+=("\"$1\":\"$2\"")
-        fi
-    }
-
     field cpu_min_perf "$(cat "$INTEL_PSTATE/min_perf_pct" 2> /dev/null)"
     field cpu_max_perf "$(cat "$INTEL_PSTATE/max_perf_pct" 2> /dev/null)"
     if [ -n "$TURBO" ]; then
@@ -215,7 +232,7 @@ read_all() {
     field gpu_cur_freq "$(cat "$GPU/gt_cur_freq_mhz" 2> /dev/null)"
     field cpu_governor "$(cat "$CPU/cpu0/cpufreq/scaling_governor" 2> /dev/null)"
     field cpu_available_governors "$(read_list "$CPU/cpu0/cpufreq/scaling_available_governors")"
-    field energy_perf "$(read_energy_perf)"
+    field energy_perf "$(cat "$CPU/cpu0/cpufreq/energy_performance_preference" 2> /dev/null)"
 
     # Only offered by drivers listing the frequencies they support
     local frequencies=$CPU/cpu0/cpufreq/scaling_available_frequencies
@@ -225,9 +242,6 @@ read_all() {
         field cpufreq_scaling_max_freq "$(cat "$CPU/cpu0/cpufreq/scaling_max_freq" 2> /dev/null)"
     fi
 
-    if has_dell_thermal; then
-        field thermal_mode "$(read_thermal_mode)"
-    fi
 
     field intel_rapl_long "$(read_watts "${RAPL_LONG}_power_limit_uw")"
     field intel_rapl_long_max "$RAPL_LONG_MAX"
@@ -259,8 +273,7 @@ read_all() {
         field lg_fan_mode "$(read_bool "$LG_LAPTOP/fan_mode" 1)"
     fi
 
-    local IFS=,
-    echo "{${fields[*]}}"
+    print_fields
 }
 
 usage() {
@@ -284,7 +297,8 @@ usage() {
     echo "                  -cpufreq-scaling-min-freq |"
     echo "                  -cpufreq-scaling-max-freq ] value"
     echo "2: set_prefs.sh -read-all"
-    echo "3: set_prefs.sh -read-powermizer"
+    echo "3: set_prefs.sh -read-privileged"
+    echo "4: set_prefs.sh -read-powermizer"
     exit 3
 }
 
@@ -349,6 +363,7 @@ case $option in
     -cpufreq-scaling-min-freq) accept "$KHZ";        accept_listed "$FREQUENCIES"; write "$value" "$CPU"/cpu*/cpufreq/scaling_min_freq ;;
     -cpufreq-scaling-max-freq) accept "$KHZ";        accept_listed "$FREQUENCIES"; write "$value" "$CPU"/cpu*/cpufreq/scaling_max_freq ;;
     -read-all)                read_all ;;
+    -read-privileged)         read_privileged ;;
     -read-powermizer)         read_powermizer ;;
     *)                        usage ;;
 esac
