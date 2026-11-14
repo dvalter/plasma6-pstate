@@ -237,6 +237,15 @@ read_all() {
     field intel_tcc_cur_state "$(cat "$INTEL_TCC/cur_state" 2> /dev/null)"
     field intel_tcc_max_state "$(cat "$INTEL_TCC/max_state" 2> /dev/null)"
 
+    # The speeds of all fans the hwmon drivers know
+    local fan speeds=()
+    for fan in "$SYSFS"/class/hwmon/hwmon*/fan[0-9]*_input; do
+        if [ -f "$fan" ]; then
+            speeds+=("$(cat "$fan" 2> /dev/null)")
+        fi
+    done
+    field fan_speeds "${speeds[*]}"
+
     # Whether the Nvidia GPU is active or suspended, read without waking it up
     field nvidia_runtime_status "$(cat "$NVIDIA_GPU/device/power/runtime_status" 2> /dev/null)"
 

@@ -22,10 +22,11 @@ function to_int(value, unit) {
     return isNaN(val) ? '' : val + unit;
 }
 
-function array_to_int(values, unit) {
-    return Object.keys(values || {}).map(key => to_int(values[key], unit))
-                                    .filter(text => text)
-                                    .join(' | ');
+// A list of values separated by spaces
+function list_to_int(values, unit) {
+    return String(values || '').split(/\s+/).map(value => to_int(value, unit))
+                                           .filter(text => text)
+                                           .join(' | ');
 }
 
 function to_string(value) {
@@ -61,7 +62,7 @@ var sensors = {
     'battery_percentage': {'unit': '%'},
     'battery_remaining_time': {'format': to_time},
     'package_temp': {'unit': ' \u2103'},
-    'fan_speeds': {'unit': ' RPM', 'format': array_to_int},
+    'fan_speeds': {'unit': ' RPM', 'format': list_to_int},
     'cpu_min_perf': {'unit': '%'},
     'cpu_max_perf': {'unit': '%'},
     'gpu_min_freq': {'unit': ' MHz'},
@@ -172,21 +173,6 @@ var model =  [
         ]
     }
 ]
-
-// Walk a ksysguard SensorTreeModel and return the ids of all sensors matching
-// pattern. Needed because SensorDataModel doesn't resolve wildcards.
-function find_sensor_ids(tree, idRole, pattern, parent) {
-    var res = [];
-    for(var i = 0; i < tree.rowCount(parent); i++) {
-        var index = tree.index(i, 0, parent);
-        var id = tree.data(index, idRole);
-        if(id && pattern.test(id)) {
-            res.push(id);
-        }
-        res = res.concat(find_sensor_ids(tree, idRole, pattern, index));
-    }
-    return res;
-}
 
 // The options of a radio or combobox. With 'available', only those listed in
 // that setting, separated by spaces, once it has been read. Without items,

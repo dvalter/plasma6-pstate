@@ -61,6 +61,7 @@ check "rapl long term limit"       intel_rapl_long_max 45
 check "initial rapl short term"    intel_rapl_short 64
 check "default rapl short limit"   intel_rapl_short_max 200
 check "no frequency list, no frequencies" cpufreq_scaling_min_freq '<missing>'
+check "fan speeds"                 fan_speeds "2100 0 1800"
 check "initial tcc offset"         intel_tcc_cur_state 0
 check "tcc offset limit"           intel_tcc_max_state 63
 check "nvidia runtime status"      nvidia_runtime_status suspended
@@ -149,7 +150,8 @@ check "missing intel_pstate is left out" cpu_min_perf '<missing>'
 check "missing turbo is left out"      cpu_turbo '<missing>'
 mv "$WORK/intel_pstate" "$PLASMA_PSTATE_SYSFS/devices/system/cpu/intel_pstate"
 
-rm -r "$PLASMA_PSTATE_SYSFS/class/powercap" "$PLASMA_PSTATE_SYSFS/class/thermal"
+rm -r "$PLASMA_PSTATE_SYSFS/class/powercap" "$PLASMA_PSTATE_SYSFS/class/thermal" "$PLASMA_PSTATE_SYSFS/class/hwmon"
+check "no fans, no fan speeds"         fan_speeds '<missing>'
 check "missing RAPL is left out"       intel_rapl_long '<missing>'
 check "missing TCC is left out"        intel_tcc_cur_state '<missing>'
 for option in -intel-rapl-long -intel-rapl-short -intel-tcc-cur-state; do

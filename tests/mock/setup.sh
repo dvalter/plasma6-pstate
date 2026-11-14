@@ -45,6 +45,17 @@ put "$l/fan_mode" 0
 put "$l/battery_care_limit" 100
 put "$l/usb_charge" 1
 
+# hwmon drivers, two of them with fans
+h=$SYS/class/hwmon
+mkdir -p "$h/hwmon0" "$h/hwmon1" "$h/hwmon2"
+put "$h/hwmon0/name" coretemp
+put "$h/hwmon0/temp1_input" 45000
+put "$h/hwmon1/name" thinkpad
+put "$h/hwmon1/fan1_input" 2100
+put "$h/hwmon1/fan2_input" 0
+put "$h/hwmon2/name" dell_smm
+put "$h/hwmon2/fan1_input" 1800
+
 r=$SYS/class/powercap/intel-rapl
 mkdir -p "$r/intel-rapl:0" "$r/intel-rapl:1"
 put "$r/intel-rapl:1/name" psys
