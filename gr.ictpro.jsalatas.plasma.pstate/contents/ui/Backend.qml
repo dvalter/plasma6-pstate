@@ -39,7 +39,11 @@ Item {
     readonly property string readCommand: scriptPath + ' -read-all'
 
     function setValues(changes) {
-        values = Object.assign({}, values, changes)
+        // Replacing values updates everything bound to it, so only do that
+        // when something changed. Mostly, the settings read are the same.
+        if(Object.keys(changes).some(name => values[name] !== changes[name])) {
+            values = Object.assign({}, values, changes)
+        }
     }
 
     function setValue(name, value) {

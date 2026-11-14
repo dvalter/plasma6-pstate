@@ -33,6 +33,22 @@ TestCase {
         compare(backend.values['powermizer'], '2')
     }
 
+    SignalSpy {
+        id: valuesSpy
+        signalName: 'valuesChanged'
+    }
+
+    function test_unchanged_values() {
+        valuesSpy.target = backend
+        valuesSpy.clear()
+        backend.setValues({'cpu_governor': backend.values['cpu_governor'],
+                           'cpu_min_perf': backend.values['cpu_min_perf']})
+        compare(valuesSpy.count, 0, 'setting the same values changes nothing')
+        backend.setValues({'cpu_governor': backend.values['cpu_governor'], 'test_value': '1'})
+        compare(valuesSpy.count, 1)
+        compare(backend.values['test_value'], '1')
+    }
+
     function test_change() {
         backend.changeSetting('cpu_governor', 'performance')
         compare(backend.values['cpu_governor'], 'performance', 'shown right away')
