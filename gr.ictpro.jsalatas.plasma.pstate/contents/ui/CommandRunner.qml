@@ -25,24 +25,32 @@ import org.kde.plasma.plasma5support as P5Support
 P5Support.DataSource {
     engine: 'executable'
 
-    property int runs: 0
-    // The callback of each running command, by source name
-    property var callbacks: ({})
+    // The callback of each running command, by source name. Maps, as Qt 6.12
+    // loses keys of objects that have many keys deleted and added again.
+    property var callbacks: new Map()
+    // Source names that are running or still known to the dataengine
+    property var busy: new Set()
 
     // callback(exitCode, stdout, stderr)
     function run(command, callback) {
         // Shortly after a command finishes, the dataengine hands out its
-        // result again instead of running it once more. Give every run its
-        // own source name with a shell comment so that it really runs.
-        var source = command + ' # ' + (++runs)
-        callbacks[source] = callback
+        // result again instead of running it once more, so a source name is
+        // only reused once the dataengine has removed it. Each name stays in
+        // the data map forever and every new one makes adding the next one
+        // slower, so they must not be unique either.
+        var source
+        for(var i = 1; busy.has(source = command + ' # ' + i); i++) { }
+        busy.add(source)
+        callbacks.set(source, callback)
         connectSource(source)
     }
 
     onNewData: (source, data) => {
         disconnectSource(source)
-        var callback = callbacks[source]
-        delete callbacks[source]
+        var callback = callbacks.get(source)
+        callbacks.delete(source)
         callback(data['exit code'], data.stdout, data.stderr)
     }
+
+    onSourceRemoved: source => busy.delete(source)
 }
